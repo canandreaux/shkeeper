@@ -251,7 +251,7 @@ def poll_unconfirmed_payouts():
         Payout.query
         .filter(
             Payout.status == PayoutStatus.IN_PROGRESS,
-            Payout.created_at >= cutoff
+            (Payout.created_at >= cutoff) | (Payout.error == "Awaiting TRON receipt")
         )
         .all()
     )
@@ -281,6 +281,8 @@ def poll_unconfirmed_payouts():
             app.logger.info(f"poll_unconfirmed_payouts all_confirmed {payout}")
             app.logger.info(f"poll_unconfirmed_payouts tx_to_notify {tx_to_notify}")
             payout.status = PayoutStatus.SUCCESS
+            if payout.error == "Awaiting TRON receipt":
+                payout.error = None
             payout.success = "Yes"
             if payout.callback_url and tx_to_notify and app.config.get("ENABLE_PAYOUT_CALLBACK"):
                 app.logger.info(f"Notification create {tx_to_notify}")
@@ -434,7 +436,7 @@ def poll_all_pending_payouts():
         .filter(
             Payout.task_id.isnot(None),
             Payout.status == PayoutStatus.IN_PROGRESS,
-            Payout.created_at >= cutoff
+            (Payout.created_at >= cutoff) | (Payout.error == "Awaiting TRON receipt")
         )
         .all()
     )
@@ -444,8 +446,16 @@ def poll_all_pending_payouts():
         crypto = Crypto.instances.get(payout.crypto)
         if not crypto:
             continue
-        task_response = crypto.get_task(payout.task_id)
+        try:
+            task_response = crypto.get_task(payout.task_id)
+        except Exception:
+            app.logger.exception("Cannot read payout task %s", payout.task_id)
+            continue
         status = task_response.get("status")
+        if status == "RECONCILING":
+            payout.error = "Awaiting TRON receipt"
+            db.session.commit()
+            continue
         app.logger.info(f"poll_all_pending_payout task_response {task_response}")
         if status in ("SUCCESS", "ERROR", "FAILED", "FAILURE"):
             app.logger.info(f"update_from_task")

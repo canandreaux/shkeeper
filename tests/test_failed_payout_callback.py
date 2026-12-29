@@ -80,6 +80,31 @@ def test_rpc_failure_is_not_a_failed_payment(app, endpoint):
     assert p.error is None
 
 
+def test_reconciliation_survives_daily_cutoff(app):
+    p = payout(PayoutStatus.IN_PROGRESS)
+    p.created_at = datetime.utcnow()
+    p.task_id = "task"
+    db.session.commit()
+    backend = Mock()
+    callback.Crypto.instances["USDT"] = backend
+    backend.get_task.side_effect = [
+        {"status": "RECONCILING", "result": None},
+        {"status": "SUCCESS", "result": [
+            {"dest": p.dest_addr, "status": "success", "txids": ["original"]}
+        ]},
+    ]
+    callback.poll_all_pending_payouts()
+    p.created_at -= timedelta(days=2)
+    db.session.commit()
+    callback.poll_all_pending_payouts()
+    backend.get_confirmations_by_txid.return_value = 30
+    app.config["MIN_CONFIRMATION_BLOCK_FOR_PAYOUT"] = 15
+    callback.poll_unconfirmed_payouts()
+    assert p.status == PayoutStatus.SUCCESS
+    assert p.error is None
+    assert Notification.query.one().txid == "original"
+
+
 def test_database_status_change_is_detected(app):
     record = payout(PayoutStatus.IN_PROGRESS)
     callback.queue_failed_payout_notifications()

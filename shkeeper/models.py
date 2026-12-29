@@ -772,7 +772,7 @@ class Payout(db.Model):
                     payout.error = r.get("message") or "TRON transaction failed"
                 elif r.get("status") != "success":
                     continue
-                else:
+                elif payout.error != "Awaiting TRON receipt":
                     payout.error = None
             if not r:
                 continue
