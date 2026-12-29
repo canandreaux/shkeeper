@@ -740,6 +740,13 @@ class Payout(db.Model):
         results = task_response.get("result")
         if status != "SUCCESS":
             for payout in payouts:
+                if payout.status != PayoutStatus.IN_PROGRESS or payout.transactions:
+                    continue
+                if payout.crypto in ("TRX", "USDT", "USDC") and not str(results).startswith(
+                    "Wallet balance is less than payout amount"
+                ):
+                    payout.error = f"Unverified TRON task failure: {results}"
+                    continue
                 payout.status = PayoutStatus.FAIL
                 payout.success = "No"
                 payout.error = results
@@ -747,7 +754,22 @@ class Payout(db.Model):
             return
         result_by_dest = {r["dest"].lower(): r for r in results}
         for payout in payouts:
+            if payout.status != PayoutStatus.IN_PROGRESS:
+                continue
             r = result_by_dest.get(payout.dest_addr.lower())
+            if payout.crypto in ("TRX", "USDT", "USDC"):
+                matches = [item for item in results if item["dest"] == payout.dest_addr]
+                if len(matches) != 1 or sum(p.dest_addr == payout.dest_addr for p in payouts) != 1:
+                    continue
+                r = matches[0]
+                if r.get("status") == "error":
+                    payout.status = PayoutStatus.FAIL
+                    payout.success = "No"
+                    payout.error = r.get("message") or "TRON transaction failed"
+                elif r.get("status") != "success":
+                    continue
+                else:
+                    payout.error = None
             if not r:
                 continue
             txids = r.get("txids", [])

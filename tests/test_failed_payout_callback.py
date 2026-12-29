@@ -62,6 +62,24 @@ def test_failure_without_tx_is_delivered_once(app, monkeypatch, status_code):
     assert notif.callback_confirmed
 
 
+@pytest.mark.parametrize("endpoint", ["gettransactioninfobyid", "triggerconstantcontract"])
+def test_rpc_failure_is_not_a_failed_payment(app, endpoint):
+    p = payout(PayoutStatus.IN_PROGRESS)
+    p.task_id = "task"
+    db.session.commit()
+    Payout.update_from_task({"status": "FAILURE", "result": "429 " + endpoint}, "task")
+    callback.queue_failed_payout_notifications()
+    assert p.status == PayoutStatus.IN_PROGRESS
+    assert Notification.query.count() == 0
+    response = {"status": "SUCCESS", "result": [
+        {"dest": p.dest_addr, "status": "success", "txids": ["original"]}
+    ]}
+    Payout.update_from_task(response, "task")
+    Payout.update_from_task(response, "task")
+    assert [tx.txid for tx in p.transactions] == ["original"]
+    assert p.error is None
+
+
 def test_database_status_change_is_detected(app):
     record = payout(PayoutStatus.IN_PROGRESS)
     callback.queue_failed_payout_notifications()
